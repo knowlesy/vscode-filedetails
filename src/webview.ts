@@ -37,7 +37,7 @@ export function shellHtml(cspSource: string): string {
   .v:hover { text-decoration: underline dotted; }
   .v.openable { color: var(--vscode-textLink-foreground); cursor: pointer; user-select: none; }
   .v.openable:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
-  .mono { font-family: var(--vscode-editor-font-family); font-size: 0.95em; }
+  .mono { font-family: var(--vscode-editor-font-family, monospace), monospace; font-size: 0.95em; }
   button.link { background: none; border: none; padding: 0; color: var(--vscode-textLink-foreground); cursor: pointer; font: inherit; text-align: left; }
   button.link:hover { text-decoration: underline; }
   .preview { padding: 4px 0 0 12px; }
