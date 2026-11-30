@@ -2,7 +2,7 @@
   "name": "vscode-filedetails",
   "displayName": "File Details",
   "description": "Finder-style 'Get Info' details for the selected file, in a Details panel alongside Timeline and Outline.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "knowlesy",
   "repository": {
     "type": "git",

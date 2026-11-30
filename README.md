@@ -2,6 +2,13 @@
 
 Adds a **Details** panel to the Explorer sidebar, next to Timeline and Outline. It shows Finder-style "Get Info" for the file you click.
 
+## Examples
+
+| In the Explorer | All sections |
+|---|---|
+| ![Details open in the Explorer sidebar](examples/details-open.png) | ![Every Details section for a file](examples/details-full.png) |
+| ![Details collapsed below Timeline and Outline](examples/panel-collapsed.png) | ![Calculated checksums](examples/checksums.png) |
+
 ## What it shows
 
 | Section | Fields |
