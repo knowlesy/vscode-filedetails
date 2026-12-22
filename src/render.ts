@@ -98,14 +98,19 @@ export function renderCompare(vms: ViewModel[], summary: string): Rendered {
     const m = new Map<string, Row>();
     for (const s of vm.details.sections) {
       for (const r of s.rows) {
-        const key = r.key ?? r.label;
-        const id = `${s.id}\u0000${key}`;
+        let key = r.key ?? r.label;
+        let id = `${s.id}\u0000${key}`;
+        // Some labels repeat within a file, e.g. "Where from".
+        for (let n = 2; m.has(id); n++) { key = `${r.key ?? r.label} ${n}`; id = `${s.id}\u0000${key}`; }
         m.set(id, r);
         if (!seen.has(id)) { seen.add(id); order.push({ section: s, key }); }
       }
     }
     return m;
   });
+  // Rows only a later file has were added last: move them up into their section.
+  const sectionIds = [...new Set(order.map(o => o.section.id))];
+  order.sort((a, b) => sectionIds.indexOf(a.section.id) - sectionIds.indexOf(b.section.id));
 
   const head = vms.map(vm => `<th><div class="chead"><span class="icon small">${iconHtml(vm.icon, vm.details.isDirectory, fonts)}</span>`
     + `<span class="v openable mono" title="${esc(vm.details.path)}\n${OPEN_HINT}" data-copy="${esc(vm.details.path)}"`

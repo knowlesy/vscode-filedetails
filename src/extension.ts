@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { Details, folderSize, getDetails, hashes, Row, Section, sortSections, statSignature, withSlowSections } from './details';
+import { Details, folderSize, getDetails, gitStamp, hashes, pathSignature, Row, Section, sortSections, withSlowSections } from './details';
 import { ExcludeConfig, matchExclude } from './glob';
 import { clearIconCaches, resolveIcon, THUMBNAIL_EXTS, toDataUri } from './iconTheme';
 import { renderCompare, renderDetails, renderMessage, Rendered, renderValue, ViewModel } from './render';
@@ -27,7 +27,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('workbench.iconTheme')) { clearIconCaches(); }
       if (['workbench.iconTheme', 'files.exclude', 'search.exclude', 'fileDetails'].some(s => e.affectsConfiguration(s))) {
-        provider.refresh(false);
+        provider.refresh(e.affectsConfiguration('fileDetails'));
       }
     }),
     vscode.extensions.onDidChange(() => { languageMap = undefined; clearIconCaches(); }),
@@ -155,7 +155,7 @@ function applyComputed(details: Details): Details {
 }
 
 async function compute(p: string, action: string): Promise<Record<string, string>> {
-  const sig = statSignature(await fs.promises.lstat(p));
+  const sig = await pathSignature(p);
   let values: Record<string, string>;
   if (action === 'hashes') {
     values = { ...(await hashes(p)) };
@@ -178,15 +178,17 @@ const detailsCache = new Map<string, Details>();
  */
 async function loadDetails(uri: vscode.Uri, phase: 'fast' | 'full'): Promise<Details> {
   const p = uri.fsPath;
-  const sig = statSignature(await fs.promises.lstat(p));
+  const sig = await pathSignature(p);
   const cached = detailsCache.get(p);
-  let details = cached && cached.signature === sig ? cached : undefined;
+  const fresh = cached?.signature === sig && (!cached.gitDir || cached.gitStamp === await gitStamp(cached.gitDir));
+  let details = fresh ? cached : undefined;
   if (details && (details.complete || phase === 'fast')) { return details; }
   details ??= await getDetails(p, {
     includeSlow: false,
     lineCountMaxBytes: vscode.workspace.getConfiguration('fileDetails').get<number>('lineCountMaxBytes', 5_000_000),
   });
-  if (phase === 'full') { details = await withSlowSections(details); }
+  // Restricted Mode turns this extension off, so anything in an open workspace folder is trusted.
+  if (phase === 'full') { details = await withSlowSections(details, !!vscode.workspace.getWorkspaceFolder(uri)); }
   if (detailsCache.size > 50) { detailsCache.clear(); }
   detailsCache.set(p, details);
   return details;
@@ -241,6 +243,8 @@ async function remoteViewModel(uri: vscode.Uri): Promise<ViewModel> {
 
 type Msg = { type: string; action?: string; text?: string; target?: string };
 
+/** Folders that open as programs. */
+const RUNNABLE_BUNDLE_RE = /\.(app|workflow|action)$/i;
 const RUNNABLE_RE = /\.(sh|bash|zsh|fish|command|tool|py|pl|rb|scpt|applescript|workflow|terminal|jar|exe|bat|cmd|ps1)$/i;
 
 /** Opens a path with the OS default app (like double-clicking in Finder), or a web URL in the browser. */
@@ -255,7 +259,8 @@ async function openNative(target: string) {
     return;
   }
   // Opening a script or executable with its default app (e.g. a terminal) runs it, as in Finder.
-  if (st.isFile() && ((st.mode & 0o111) || RUNNABLE_RE.test(target))) {
+  const real = await fs.promises.realpath(target);
+  if (st.isFile() ? (st.mode & 0o111) || RUNNABLE_RE.test(target) || RUNNABLE_RE.test(real) : RUNNABLE_BUNDLE_RE.test(real)) {
     const choice = await vscode.window.showWarningMessage(
       `Open "${path.basename(target)}" with its default app?`,
       { modal: true, detail: 'It looks like a script or program, so opening it may run it.' },
@@ -351,7 +356,7 @@ class DetailsViewProvider implements vscode.WebviewViewProvider {
   }
 
   refresh(hard: boolean) {
-    if (hard) { detailsCache.clear(); }
+    if (hard) { detailsCache.clear(); computed.clear(); }
     this.schedule();
   }
 
