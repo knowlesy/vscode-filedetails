@@ -2,8 +2,19 @@
   "name": "vscode-filedetails",
   "displayName": "File Details",
   "description": "Finder-style 'Get Info' details for the selected file, in a Details panel alongside Timeline and Outline.",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publisher": "knowlesy",
+  "license": "MIT",
+  "keywords": [
+    "file info",
+    "get info",
+    "metadata",
+    "properties",
+    "checksum",
+    "sha256",
+    "permissions",
+    "finder"
+  ],
   "icon": "images/icon.png",
   "repository": {
     "type": "git",
@@ -89,7 +100,7 @@
     "compile": "tsc -p ./",
     "test": "npm run compile && node --test out/test/*.test.js",
     "watch": "tsc -watch -p ./",
-    "package": "vsce package --skip-license"
+    "package": "npm run compile && vsce package"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
