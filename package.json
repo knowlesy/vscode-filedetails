@@ -2,7 +2,7 @@
   "name": "vscode-filedetails",
   "displayName": "File Details",
   "description": "Finder-style 'Get Info' details for the selected file, in a Details panel alongside Timeline and Outline.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "knowlesy",
   "icon": "images/icon.png",
   "repository": {
@@ -87,6 +87,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
+    "test": "npm run compile && node --test out/test/*.test.js",
     "watch": "tsc -watch -p ./",
     "package": "vsce package --skip-license"
   },

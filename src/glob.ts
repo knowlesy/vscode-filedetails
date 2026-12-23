@@ -38,7 +38,11 @@ export function globToRegExp(glob: string): RegExp {
       src += c.replace(/[.+^$()|\\/]/g, '\\$&');
     }
   }
-  re = new RegExp(`^${src}$`, process.platform === 'linux' ? '' : 'i');
+  try {
+    re = new RegExp(`^${src}$`, process.platform === 'linux' ? '' : 'i');
+  } catch {
+    re = /(?!)/; // malformed pattern, e.g. an unclosed "{": matches nothing
+  }
   cache.set(glob, re);
   return re;
 }

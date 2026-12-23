@@ -40,8 +40,11 @@ export interface Details {
   headerModified: string;
   tags: string[];
   sections: Section[];
-  /** Signature of the stat result; cached details are reused while it is unchanged. */
+  /** From pathSignature(); cached details are reused while it is unchanged. */
   signature: string;
+  /** From gitStamp(), when the item is in a repository. */
+  gitStamp?: string;
+  gitDir?: string;
   xattrs: string[];
   /** False until the slow Git and Security sections have been added. */
   complete: boolean;
@@ -60,18 +63,29 @@ export function sortSections(sections: Section[]): Section[] {
   return [...sections].sort((a, b) => rank(a) - rank(b));
 }
 
-/** Adds the Git and Security sections to details gathered with includeSlow: false. */
-export async function withSlowSections(d: Details): Promise<Details> {
+/**
+ * Adds the Git and Security sections to details gathered with includeSlow: false.
+ * Git can run programs named in a repository's own config, so pass allowGit: false for untrusted locations.
+ */
+export async function withSlowSections(d: Details, allowGit = true): Promise<Details> {
   if (d.complete) { return d; }
   const st = await fsp.stat(d.path).catch(() => fsp.lstat(d.path));
+  const gitDir = allowGit ? (await runGit(d.isDirectory ? d.path : path.dirname(d.path), ['rev-parse', '--absolute-git-dir']))?.trim() : undefined;
+  const stamp = gitDir ? await gitStamp(gitDir) : undefined;
   const [git, security] = await Promise.all([
-    gitInfo(d.path, d.isDirectory, st.size).catch(() => [] as Row[]),
+    allowGit ? gitInfo(d.path, d.isDirectory, st.size).catch(() => [] as Row[]) : [{ label: '', value: 'Not read: this item is outside the workspace' }],
     securityInfo(d.path, st, d.xattrs).catch(() => [] as Row[]),
   ]);
   const sections = d.sections.filter(s => s.id !== 'loading');
   if (git.length) { sections.push({ id: 'git', title: 'Git', rows: git }); }
   if (security.length) { sections.push({ id: 'security', title: 'Security', rows: security }); }
-  return { ...d, sections: sortSections(sections), complete: true };
+  return { ...d, sections: sortSections(sections), complete: true, gitDir, gitStamp: stamp };
+}
+
+/** Changes when something is staged, committed or checked out in the repository. */
+export async function gitStamp(gitDir: string): Promise<string> {
+  const times = ['index', 'HEAD', 'logs/HEAD'].map(f => fsp.stat(path.join(gitDir, f)).then(s => s.mtimeMs, () => 0));
+  return (await Promise.all(times)).join('|');
 }
 
 interface ExecResult { code: number | null; stdout: string; stderr: string }
@@ -92,6 +106,8 @@ export function exec(cmd: string, args: string[], opts: { input?: string; cwd?: 
       return finish(null);
     }
     timer = setTimeout(() => { child.kill(); finish(null); }, opts.timeout ?? 3000);
+    child.stdout!.setEncoding('utf8');
+    child.stderr!.setEncoding('utf8');
     child.stdout!.on('data', d => (stdout += d));
     child.stderr!.on('data', d => (stderr += d));
     child.on('error', () => finish(null));
@@ -105,6 +121,14 @@ export function exec(cmd: string, args: string[], opts: { input?: string; cwd?: 
 export async function run(cmd: string, args: string[], opts: { input?: string; cwd?: string; timeout?: number } = {}): Promise<string | undefined> {
   const r = await exec(cmd, args, opts);
   return r.code === 0 ? r.stdout : undefined;
+}
+
+/**
+ * Git without taking the index lock. A bare repository that sits among ordinary files
+ * is ignored: a clone can contain one, and its config would name programs to run.
+ */
+function runGit(cwd: string, args: string[], timeout?: number) {
+  return run('git', ['--no-optional-locks', '-c', 'safe.bareRepository=explicit', ...args], { cwd, timeout });
 }
 
 // ---------- formatting ----------
@@ -302,14 +326,14 @@ async function securityInfo(p: string, st: Stats, xattrs: string[]): Promise<Row
 async function gitInfo(p: string, isDir: boolean, size: number): Promise<Row[]> {
   const cwd = isDir ? p : path.dirname(p);
   const target = isDir ? '.' : path.basename(p);
-  const root = (await run('git', ['rev-parse', '--show-toplevel'], { cwd }))?.trim();
+  const root = (await runGit(cwd, ['rev-parse', '--show-toplevel']))?.trim();
   if (!root) { return []; }
-  const git = (args: string[], timeout?: number) => run('git', args, { cwd, timeout });
+  const git = (args: string[], timeout?: number) => runGit(cwd, ['--literal-pathspecs', ...args], timeout);
 
   const [branch, status, ignored, log, count, added, authors] = await Promise.all([
     git(['rev-parse', '--abbrev-ref', 'HEAD']),
     isDir ? Promise.resolve(undefined) : git(['status', '--porcelain=v1', '--ignored', '--', target]),
-    git(['check-ignore', '-v', '--', target]),
+    runGit(cwd, ['check-ignore', '-v', '--', `./${target}`]), // doesn't accept --literal-pathspecs
     git(['log', '-1', '--format=%h%x1f%an%x1f%ar%x1f%s', '--', target]),
     git(['rev-list', '--count', 'HEAD', '--', target]),
     isDir ? Promise.resolve(undefined) : git(['log', '--diff-filter=A', '--follow', '--format=%ar%x1f%an', '--', target], 5000),
@@ -328,8 +352,9 @@ async function gitInfo(p: string, isDir: boolean, size: number): Promise<Row[]> 
   }
   // check-ignore -v: "<source>:<line>:<pattern>\t<path>"
   const ig = ignored?.split('\t')[0].trim();
-  if (ig) {
-    const m = /^(.*):(\d+):(.*)$/.exec(ig);
+  const m = ig ? /^(.*?):(\d+):(.*)$/.exec(ig) : null;
+  // A "!pattern" match means the opposite: the file is not ignored.
+  if (ig && !m?.[3].startsWith('!')) {
     rows.push({ label: 'Ignored', value: m ? `Yes — ${m[1]}:${m[2]} (${m[3]})` : 'Yes' });
   } else {
     rows.push({ label: 'Ignored', value: 'No' });
@@ -360,7 +385,7 @@ function summariseCounts(counts: Map<string, number>, unit: (n: number, total: n
 
 /** Share of lines per author, e.g. "Alice 62%, Bob 38%". */
 async function topBlameAuthors(cwd: string, target: string): Promise<string | undefined> {
-  const out = await run('git', ['blame', '--line-porcelain', '--', target], { cwd, timeout: 5000 });
+  const out = await runGit(cwd, ['blame', '--line-porcelain', '--', target], 5000);
   if (!out) { return undefined; }
   const counts = new Map<string, number>();
   for (const line of out.split('\n')) {
@@ -374,7 +399,7 @@ async function topBlameAuthors(cwd: string, target: string): Promise<string | un
 
 /** Commits per author for a folder, e.g. "Alice (40), Bob (12)". */
 async function topCommitters(cwd: string, target: string): Promise<string | undefined> {
-  const out = await run('git', ['shortlog', '-sn', 'HEAD', '--', target], { cwd, timeout: 5000 });
+  const out = await runGit(cwd, ['shortlog', '-sn', 'HEAD', '--', target], 5000);
   if (!out) { return undefined; }
   const counts = new Map<string, number>();
   for (const line of out.split('\n')) {
@@ -420,13 +445,21 @@ function fallbackKind(name: string, st: Stats): string {
   return ext ? `${ext.toUpperCase()} file` : 'Document';
 }
 
-export function statSignature(st: Stats): string {
+function statSignature(st: Stats): string {
   return `${st.mtimeMs}|${st.ctimeMs}|${st.size}|${st.ino}`;
+}
+
+/** Changes when the item changes or, for a symlink, when what it points to does. */
+export async function pathSignature(p: string): Promise<string> {
+  const lst = await fsp.lstat(p);
+  const target = lst.isSymbolicLink() ? await fsp.stat(p).catch(() => undefined) : undefined;
+  return statSignature(lst) + (target ? `|${statSignature(target)}` : '');
 }
 
 // ---------- main ----------
 
 export async function getDetails(p: string, opts: DetailOptions = {}): Promise<Details> {
+  const signature = await pathSignature(p);
   const lst = await fsp.lstat(p);
   const isLink = lst.isSymbolicLink();
   let st = lst;
@@ -557,7 +590,7 @@ export async function getDetails(p: string, opts: DetailOptions = {}): Promise<D
     headerModified: `Modified: ${formatRelative(st.mtime)}`,
     tags,
     sections,
-    signature: statSignature(lst),
+    signature,
     xattrs,
     complete: false,
   };
@@ -580,7 +613,8 @@ export function hashes(p: string): Promise<Hashes> {
 /** Folder disk usage via `du -sk`; undefined on timeout / unsupported. */
 export async function folderSize(p: string): Promise<string | undefined> {
   if (isWin) { return undefined; }
-  const out = await run('du', ['-sk', p], { timeout: 30000 });
-  const kb = out ? parseInt(out, 10) : NaN;
-  return isNaN(kb) ? undefined : `${formatSize(kb * 1024)} on disk`;
+  const { code, stdout } = await exec('du', ['-sk', p], { timeout: 30000 });
+  const kb = code === null ? NaN : parseInt(stdout, 10);
+  // du still prints a total when it can't read everything, but exits with an error.
+  return isNaN(kb) ? undefined : `${formatSize(kb * 1024)} on disk${code ? ' (some items unreadable)' : ''}`;
 }

@@ -19,7 +19,7 @@ Adds a **Details** panel to the Explorer sidebar, next to Timeline and Outline. 
 | Name & Extension | Name, extension, Hide extension |
 | Comments | Finder comment, if one is set |
 | Open With | Default app (macOS) |
-| Git | Repository, branch, status, whether it's ignored (and by which `.gitignore` rule), commit count, when it was added, last commit, blame share per author (top committers for folders) |
+| Git | Repository, branch, status, whether it's ignored (and by which `.gitignore` rule), commit count, when it was added, last commit, blame share per author (top committers for folders). Only for items inside the open workspace, because Git can run programs named in a repository's own config. |
 | VS Code | Workspace, relative path, language, Problems count (errors and warnings, which opens the Problems panel), whether it's hidden by `files.exclude` or `search.exclude` |
 | Sharing & Permissions | Owner, group and everyone, with Finder-style privileges. Also the mode (`-rwxr-xr-x (755)`), BSD flags and extended attribute names. |
 | Security | Quarantine status (which app downloaded it, and when), provenance, code signature and Team ID for binaries and bundles, Gatekeeper assessment for `.app` |
@@ -51,6 +51,7 @@ The full detail list needs macOS, because it comes from `mdls`, `stat -f`, `xatt
 ```bash
 npm install
 npm run compile
+npm test
 ```
 
 To debug, press **F5**, which opens an Extension Development Host. To build the installable package, run `npm run package`, which produces `vscode-filedetails-<version>.vsix`.
