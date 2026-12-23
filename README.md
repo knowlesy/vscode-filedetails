@@ -55,3 +55,7 @@ npm test
 ```
 
 To debug, press **F5**, which opens an Extension Development Host. To build the installable package, run `npm run package`, which produces `vscode-filedetails-<version>.vsix`.
+
+## Licence
+
+[MIT](LICENSE)
